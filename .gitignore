@@ -1,0 +1,62 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Environment variables (NEVER commit secrets)
+.env
+.env.local
+.env.*.local
+.env.production
+.env.development
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+
+# Coverage
+coverage/
+
+# Test auth state (contains JWT tokens)
+tests/.auth/
+
+# Test environment (may contain credentials)
+.env.test
+
+# Windows reserved names
+nul
+NUL
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Minimax skills (local tool)
+.minimax/
+
+# Build artifacts
+build_output.txt
+
+# Archive backups
+*.zip
+*.rar
+*.7z
+*.tar.gz
+
+# Playwright reports
+playwright-report/
+test-results/
+
+# MCP config (local)
+.mcp.json

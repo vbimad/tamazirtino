@@ -4,12 +4,21 @@
  */
 
 import { supabase } from './client';
-import {
-  secureSetItem,
-  secureGetItem,
-  secureRemoveItem,
-  secureHasItem,
-} from './secureStorage';
+// Plain localStorage helpers — encrypted storage was causing decryption
+// failures across origin changes (www ↔ non-www, http ↔ https) which
+// silently wiped the session and created a login redirect loop.
+function storageSet(key: string, value: string): void {
+  try { localStorage.setItem(key, value); } catch { /* quota exceeded */ }
+}
+function storageGet(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function storageRemove(key: string): void {
+  try { localStorage.removeItem(key); } catch { /* ignore */ }
+}
+function storageHas(key: string): boolean {
+  try { return localStorage.getItem(key) !== null; } catch { return false; }
+}
 
 // Session storage keys
 const SESSION_TOKEN_KEY = 'admin_session_token';
@@ -97,13 +106,11 @@ export async function adminLogin(email: string, password: string): Promise<Login
       expiresAt,
     };
 
-    // Store session data using secure encrypted storage
-    await Promise.all([
-      secureSetItem(SESSION_TOKEN_KEY, sessionToken),
-      secureSetItem(SESSION_EXPIRY_KEY, expiresAt.toString()),
-      secureSetItem(SESSION_ADMIN_ID_KEY, data.user.id),
-      secureSetItem(SESSION_EMAIL_KEY, data.user.email || email),
-    ]);
+    // Store session data in localStorage
+    storageSet(SESSION_TOKEN_KEY, sessionToken);
+    storageSet(SESSION_EXPIRY_KEY, expiresAt.toString());
+    storageSet(SESSION_ADMIN_ID_KEY, data.user.id);
+    storageSet(SESSION_EMAIL_KEY, data.user.email || email);
 
     return {
       success: true,
@@ -122,26 +129,17 @@ export async function adminLogin(email: string, password: string): Promise<Login
  */
 export async function isAdminSessionValid(): Promise<boolean> {
   try {
-    // Check if session exists in secure storage
-    if (!secureHasItem(SESSION_TOKEN_KEY)) {
-      return false;
-    }
+    if (!storageHas(SESSION_TOKEN_KEY)) return false;
 
-    // Get session expiry
-    const expiryStr = await secureGetItem(SESSION_EXPIRY_KEY);
-    if (!expiryStr) {
-      return false;
-    }
+    const expiryStr = storageGet(SESSION_EXPIRY_KEY);
+    if (!expiryStr) return false;
 
     const expiry = parseInt(expiryStr, 10);
     if (isNaN(expiry) || Date.now() > expiry) {
-      // Session expired - clean up
       await adminLogout();
       return false;
     }
 
-    // Local session is valid - trust it
-    // Supabase autoRefreshToken handles JWT lifecycle automatically
     return true;
   } catch (error) {
     console.error('Session validation error:', error);
@@ -160,44 +158,28 @@ export async function adminLogout(): Promise<void> {
   }
 
   // Clear all admin session data
-  secureRemoveItem(SESSION_TOKEN_KEY);
-  secureRemoveItem(SESSION_EXPIRY_KEY);
-  secureRemoveItem(SESSION_ADMIN_ID_KEY);
-  secureRemoveItem(SESSION_EMAIL_KEY);
+  storageRemove(SESSION_TOKEN_KEY);
+  storageRemove(SESSION_EXPIRY_KEY);
+  storageRemove(SESSION_ADMIN_ID_KEY);
+  storageRemove(SESSION_EMAIL_KEY);
 }
 
 /**
  * Get current admin info
  */
 export async function getAdminInfo(): Promise<{ adminId: string | null; email: string | null }> {
-  try {
-    const [adminId, email] = await Promise.all([
-      secureGetItem(SESSION_ADMIN_ID_KEY),
-      secureGetItem(SESSION_EMAIL_KEY),
-    ]);
-
-    return {
-      adminId: adminId || null,
-      email: email || null,
-    };
-  } catch {
-    return { adminId: null, email: null };
-  }
+  return {
+    adminId: storageGet(SESSION_ADMIN_ID_KEY),
+    email: storageGet(SESSION_EMAIL_KEY),
+  };
 }
 
 /**
  * Refresh admin token expiry (call on user activity)
  */
 export async function refreshSession(): Promise<void> {
-  try {
-    const token = await secureGetItem(SESSION_TOKEN_KEY);
-    if (token) {
-      // Extend admin session expiry
-      const newExpiry = Date.now() + SESSION_DURATION_MS;
-      await secureSetItem(SESSION_EXPIRY_KEY, newExpiry.toString());
-    }
-  } catch (error) {
-    console.error('Session refresh error:', error);
+  if (storageHas(SESSION_TOKEN_KEY)) {
+    storageSet(SESSION_EXPIRY_KEY, (Date.now() + SESSION_DURATION_MS).toString());
   }
 }
 
@@ -205,24 +187,18 @@ export async function refreshSession(): Promise<void> {
  * Check if session is about to expire
  */
 export async function isSessionExpiringSoon(): Promise<boolean> {
-  try {
-    const expiryStr = await secureGetItem(SESSION_EXPIRY_KEY);
-    if (!expiryStr) return false;
-
-    const expiry = parseInt(expiryStr, 10);
-    if (isNaN(expiry)) return false;
-
-    return Date.now() > expiry - SESSION_WARNING_MS;
-  } catch {
-    return false;
-  }
+  const expiryStr = storageGet(SESSION_EXPIRY_KEY);
+  if (!expiryStr) return false;
+  const expiry = parseInt(expiryStr, 10);
+  if (isNaN(expiry)) return false;
+  return Date.now() > expiry - SESSION_WARNING_MS;
 }
 
 /**
  * Quick synchronous check for active admin session
  */
 export function hasActiveAdminSession(): boolean {
-  return secureHasItem(SESSION_TOKEN_KEY) && secureHasItem(SESSION_EXPIRY_KEY);
+  return storageHas(SESSION_TOKEN_KEY) && storageHas(SESSION_EXPIRY_KEY);
 }
 
 /**
@@ -233,7 +209,7 @@ export async function changePassword(
   newPassword: string
 ): Promise<{ success: boolean; message: string }> {
   try {
-    const email = await secureGetItem(SESSION_EMAIL_KEY);
+    const email = storageGet(SESSION_EMAIL_KEY);
     if (!email) {
       return { success: false, message: 'Not authenticated' };
     }
